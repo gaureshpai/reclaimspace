@@ -15,13 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: refs/heads/main
           fetch-depth: 0
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v3
-        with:
-          version: 10
 
       - uses: actions/setup-node@v6
         with:
@@ -29,20 +23,17 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Check that the tag matches the package version
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
 
-      - name: Build
-        run: pnpm build
-
-      - name: Run Tests
-        run: pnpm test
-
-      - name: Publish to NPM
-        run: npm publish --provenance --access public
+      # The package has no dependencies and no build step. Nothing is installed in this job, so
+      # no third-party code runs next to the publishing rights.
+      - run: node --test
+      - run: npm publish --provenance --access public --ignore-scripts
 
       - name: Update CHANGELOG with release version
         run: |
+          git switch main
           VERSION="${GITHUB_REF_NAME}"
           DATE=$(date -u +"%Y-%m-%d")
           RELEASE_LINE="> **Release: ${VERSION} - ${DATE}**"
@@ -65,8 +56,6 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

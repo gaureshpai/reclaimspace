@@ -7,7 +7,7 @@ Contributions are welcome! If you have any ideas, suggestions, or bug reports, p
 1.  Fork the repository.
 2.  Create a new branch for your feature or bug fix.
 3.  Make your changes.
-4.  Test your changes.
+4.  Run `pnpm check` and `pnpm test`.
 5.  Submit a pull request.
 
 ## Code of Conduct

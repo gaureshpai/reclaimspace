@@ -1,5 +1,4 @@
-const baseDir = process.cwd();
-
+#!/usr/bin/env node
 import { run } from "../src/main.js";
 
-run(baseDir);
+await run();

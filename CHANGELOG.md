@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **A name is no longer enough to delete a folder.** It is offered only when a file such as `package.json` or `Cargo.toml` shows that it can be rebuilt, and never when git would miss it.
+- **Fixed:** `--yes` could delete git branches named like `build/...`, hand-written `build` and `vendor` folders, globally installed tools and editor extensions.
+- **Fixed:** `--ignore node_modules`, paths such as `web/dist` in `.reclaimspacerc`, and patterns with a trailing `/` had no effect.
+- **Fixed:** with piped output, pressing Enter deleted everything. Without a terminal it now deletes only with `--yes`.
+- **Fixed:** projects inside folders named `app`, `src`, `lib`, `source` and similar were reported as clean.
+- **Fixed:** the `i` key, `NO_COLOR`, escape codes in folder names, and a crash when standard input was a file.
+- Every row shows what the folder is rebuilt from. Scans are about six times faster.
+- Removed the build step and the Babel, Jest and esbuild development dependencies.
+
+What to check when you upgrade:
+
+- `node_modules` without a `package.json` next to it, `.vagrant`, `.terraform` and `.wwebjs_auth` are no longer offered. `--include` still reaches them.
+- `--save` no longer takes a value: use `--ignore "a,b" --save`.
+- A folder that does not exist, an empty pattern, or a failed deletion now gives exit code 1. Before, it was 0.
+- `--version` prints only the version. `--build-analysis` and `--ui` are accepted and change nothing, except that `--ui` still asks when `--yes` is given.
+
 ## 2026-08-18
 
 > **Release: v0.3.0 - 2026-08-18**
