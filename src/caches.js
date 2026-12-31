@@ -49,7 +49,9 @@ export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
 function runAtHome(command, timeout = 0) {
   return new Promise((resolve, reject) => {
     const options = { cwd: os.homedir(), env: trustedEnv(), timeout };
-    const child = exec(command, options, (error, stdout) => {
+    // With "exec" the shell becomes the program, so that the time limit ends the program too.
+    const line = process.platform === "win32" ? command : `exec ${command}`;
+    const child = exec(line, options, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout.trim());
     });
