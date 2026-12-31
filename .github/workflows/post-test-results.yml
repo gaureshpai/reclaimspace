@@ -24,7 +24,6 @@ jobs:
             const repo = context.repo.repo;
             const triggerRun = context.payload.workflow_run;
             const headBranch = triggerRun.head_branch;
-            const headSha = triggerRun.head_sha;
 
             // 1) Find the associated Pull Request
             let prNumber = triggerRun.pull_requests?.[0]?.number;
@@ -45,19 +44,11 @@ jobs:
               return;
             }
 
-            // 2) Fetch check runs for the latest commit on this PR
-            const { data: checkRuns } = await github.rest.checks.listForRef({
-              owner,
-              repo,
-              ref: headSha
-            });
+            // 2) The whole run decides, so one failed platform fails the report
+            const conclusion = triggerRun.conclusion || 'pending';
+            const checkUrl = triggerRun.html_url;
 
-            // 3) Find the CI check run
-            const ciCheck = checkRuns.check_runs.find(c => c.name === 'ci');
-            const conclusion = ciCheck?.conclusion || triggerRun.conclusion || 'pending';
-            const checkUrl = ciCheck?.html_url || triggerRun.html_url;
-
-            // 4) Build report
+            // 3) Build report
             const emoji =
               conclusion === 'success' ? '✅' :
               conclusion === 'failure' ? '❌' :
@@ -77,7 +68,7 @@ jobs:
                          `---\n` +
                          `_Last updated by ${triggerRun.name} workflow_\n`;
 
-            // 5) Update or Create comment
+            // 4) Update or Create comment
             const { data: comments } = await github.rest.issues.listComments({
               owner, repo, issue_number: prNumber
             });
