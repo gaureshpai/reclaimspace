@@ -58,6 +58,7 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   }
 
   function searchFolder(dir, parentInGit, parentPatterns, projects) {
+    if (!fs.lstatSync(dir).isDirectory()) return; // a symlink took its place since it was listed
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const names = new Set(entries.map((entry) => entry.name));
     const inGit = parentInGit || names.has(".git");
@@ -154,6 +155,7 @@ export async function remove(target) {
 export function measure(folder, ignore = [], links = new Map()) {
   const total = { size: 0, precious: false, unread: false };
   try {
+    if (!fs.lstatSync(folder).isDirectory()) return total; // replaced since it was listed
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
       if (PRECIOUS.includes(entry.name) || (ignore.length > 0 && matches(full, ignore))) {
@@ -166,8 +168,9 @@ export function measure(folder, ignore = [], links = new Map()) {
         total.unread ||= inner.unread;
       } else {
         const stats = fs.lstatSync(full, { throwIfNoEntry: false });
-        if (stats?.nlink > 1) links.set(stats.ino, (links.get(stats.ino) ?? 0) + 1);
-        if (stats?.nlink === (links.get(stats?.ino) ?? 1)) total.size += stats.size;
+        const file = stats?.nlink > 1 && `${stats.dev}:${stats.ino}`;
+        if (file) links.set(file, (links.get(file) ?? 0) + 1);
+        if (stats?.nlink === (links.get(file) ?? 1)) total.size += stats.size;
       }
     }
   } catch (error) {

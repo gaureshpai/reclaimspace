@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { runAtHome } from "../src/caches.js";
 import { BIN, sandbox } from "./helpers.js";
 
 const PROJECT = { "package.json": "{}", "node_modules/i": "x".repeat(2048) };
@@ -173,23 +174,37 @@ test("--deep-clean runs package managers from the home folder only", { skip: !po
   const box = sandbox(PROJECT);
   const tool = `#!/bin/sh
 echo "$PWD $*" >> "$HOME/calls"
-case "$*" in "cache dir") echo "$HOME/pip" ;; "cache purge") rm "$HOME/pip/wheel" ;; *) exit 1 ;; esac`;
+case "$*" in "cache dir") echo "$HOME/pip" ;; "cache purge") /bin/rm "$HOME/pip/wheel" ;; *) exit 1 ;; esac`;
   box.write({ "bin/pip": tool, "pip/wheel": "x".repeat(4096) }, box.home);
-  for (const name of ["npm", "pnpm", "yarn"]) {
-    box.write({ [`bin/${name}`]: "#!/bin/sh\nexit 1" }, box.home);
-  }
+  box.write({ "bin/npm": "#!/bin/sh\necho broken >&2; exit 1" }, box.home);
   for (const name of fs.readdirSync(path.join(box.home, "bin"))) {
     fs.chmodSync(path.join(box.home, "bin", name), 0o755);
   }
-  box.env.PATH = `${path.join(box.home, "bin")}:${process.env.PATH}`;
+  box.env.PATH = path.join(box.home, "bin"); // so pnpm and yarn are not installed
 
-  assert.match(box.run(["-dc", "--dry"]).stdout, /pip +cache +4\.0 KB\n4\.0 KB can be reclaimed/);
+  const { stdout, status } = box.run(["-dc", "--dry"]);
+  assert.match(
+    stdout,
+    /npm +cache +skipped: broken\npip +cache +4\.0 KB\n4\.0 KB can be reclaimed/,
+  );
+  assert.doesNotMatch(stdout, /pnpm|yarn/);
+  assert.equal(status, 0);
   assert.ok(box.has("pip/wheel", box.home));
   assert.match(box.run(["--deep-clean"]).stdout, /4\.0 KB reclaimed from package manager caches/);
   assert.ok(!box.has("pip/wheel", box.home));
   assert.ok(box.has("node_modules"), "on its own it only clears caches");
   const calls = fs.readFileSync(path.join(box.home, "calls"), "utf8").trim().split("\n");
   assert.ok(calls.every((call) => call.startsWith(`${box.home} `)));
+});
+
+test("a program that gives no answer in time is stopped", async () => {
+  const box = sandbox();
+  const pid = path.join(box.dir, "pid");
+  const code = `require("fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setInterval(() => {}, 1000)`;
+  box.write({ "hang.cjs": code });
+  const command = `"${process.execPath}" "${path.join(box.dir, "hang.cjs")}"`;
+  await assert.rejects(runAtHome(command, 3000), /no answer in 3 seconds/);
+  assert.throws(() => process.kill(Number(fs.readFileSync(pid, "utf8")), 0), { code: "ESRCH" });
 });
 
 /** Runs the tool in a real terminal and types keys, one every 0.3 s. Needs util-linux `script`. */

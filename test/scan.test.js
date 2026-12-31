@@ -220,6 +220,21 @@ test("does not follow symlinks", { skip: process.platform === "win32" }, async (
   assert.deepEqual(await found(box), []);
 });
 
+test("does not follow a symlink that takes a folder's place during the scan", async () => {
+  const box = sandbox();
+  box.write({ "package.json": "{}", "dist/i": "" }, box.home);
+  const dirs = Array.from({ length: 250 }, (_, i) => path.join(box.dir, `d${i}`));
+  for (const dir of dirs) fs.mkdirSync(dir);
+  const onProgress = () => {
+    for (const dir of dirs.splice(0)) {
+      fs.rmdirSync(dir);
+      fs.symlinkSync(box.home, dir, "junction");
+    }
+  };
+  assert.deepEqual(await found(box, { onProgress }), []);
+  assert.equal(dirs.length, 0);
+});
+
 test("overlapping folders are searched once", async () => {
   const box = sandbox({ "a/package.json": "{}", "a/dist/sub/package.json": "{}" });
   box.write({ "a/dist/sub/node_modules/i": "" });

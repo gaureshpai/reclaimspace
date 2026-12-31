@@ -172,12 +172,13 @@ async function deleteRows(rows, onFreed) {
 async function cleanCachesAndReport(dry, onFreed) {
   const total = await cleanCaches({
     dry,
-    onResult({ name, size, error }) {
+    onResult({ name, size, error, skipped }) {
       if (!dry) onFreed(size);
       if (error) process.exitCode = 1;
-      console.log(
-        `${name.padEnd(4)} cache  ${error ? ui.red(ui.printable(error.message)) : ui.formatSize(size)}`,
-      );
+      let result = ui.formatSize(size);
+      if (error) result = ui.red(ui.printable(error.message));
+      if (skipped) result = ui.dim(`skipped: ${ui.printable(skipped)}`);
+      console.log(`${name.padEnd(4)} cache  ${result}`);
     },
   });
   const verb = dry ? "can be reclaimed" : "reclaimed";
