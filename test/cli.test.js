@@ -92,6 +92,21 @@ test("--save remembers patterns and still reads folders as folders", () => {
   assert.ok(box.has("legacy/node_modules") && !box.has("node_modules"));
 });
 
+test("--save adds to a config file that Windows PowerShell wrote", () => {
+  const box = sandbox({ ...PROJECT, "legacy/package.json": "{}", "legacy/dist/i": "" });
+  const { stdout } = box.run(["--ignore", "legacy", "--save", "--dry"]);
+  const [, config] = stdout.match(/^Saved to (.+)$/m);
+  fs.writeFileSync(config, Buffer.from("\ufefflegacy\r\n", "utf16le"));
+  box.run(["--ignore", "node_modules", "--save", "--dry"]);
+  box.run(["--yes"]);
+  assert.ok(box.has("legacy/dist") && box.has("node_modules"));
+});
+
+test("a folder can have any name", () => {
+  const box = sandbox({ "constructor/package.json": "{}", "constructor/dist/i": "" });
+  assert.match(box.run(["constructor", "--dry"]).stdout, /constructor.dist/);
+});
+
 test(".reclaimspacerc counts wherever it is", () => {
   const files = { "web/package.json": "{}", "web/dist/i": "", "web/.next/i": "" };
   const box = sandbox({ ".reclaimspacerc": "# keep\r\nweb/dist\r\n", ...files });
@@ -134,6 +149,18 @@ test("a folder that cannot be deleted is reported and fails the run", { skip: !n
   assert.equal(status, 1);
 });
 
+test("a folder that cannot be read completely is kept and fails the run", {
+  skip: !notRoot,
+}, () => {
+  const box = sandbox({ "package.json": "{}", "dist/lib/.git/HEAD": "", "dist/i": "" });
+  fs.chmodSync(path.join(box.dir, "dist/lib"), 0);
+  const { stderr, status } = box.run(["--yes"]);
+  fs.chmodSync(path.join(box.dir, "dist/lib"), 0o755);
+  assert.match(stderr, /could not be read: dist/);
+  assert.equal(status, 1);
+  assert.ok(box.has("dist/i"));
+});
+
 const posix = process.platform !== "win32";
 test("--deep-clean runs package managers from the home folder only", { skip: !posix }, () => {
   const box = sandbox(PROJECT);
@@ -165,6 +192,16 @@ function type(box, keys, args = "") {
   return execFileSync("bash", ["-c", command], { cwd: box.dir, env: box.env, encoding: "utf8" });
 }
 const hasScript = process.platform === "linux" && spawnSync("script", ["--version"]).status === 0;
+
+test("a signal from outside leaves the terminal usable", { skip: !hasScript }, () => {
+  const box = sandbox(PROJECT);
+  const start = `echo \\$\\$ > pid; exec '${process.execPath}' '${BIN}'`;
+  const command = `(sleep 1; kill -INT $(cat pid); sleep 0.5) | script -qec "${start}" /dev/null`;
+  const options = { cwd: box.dir, env: box.env, encoding: "utf8" };
+  const { stdout } = spawnSync("bash", ["-c", command], options);
+  assert.match(stdout, /Stopped\. Reclaimed 0 B/);
+  assert.ok(stdout.endsWith("\x1b[?7h"));
+});
 
 test("the checklist: move, select, invert, quit", { skip: !hasScript }, () => {
   const box = sandbox();

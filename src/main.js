@@ -39,7 +39,10 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
   version: { type: "boolean", short: "v" },
 };
-const ALIASES = { "-dc": "--deep-clean", "--dry-run": "--dry" };
+const ALIASES = new Map([
+  ["-dc", "--deep-clean"],
+  ["--dry-run", "--dry"],
+]);
 
 /** Runs the command line tool. Sets process.exitCode to 1 when anything went wrong. */
 export async function run(cwd = process.cwd(), argv = process.argv.slice(2)) {
@@ -64,7 +67,7 @@ export async function run(cwd = process.cwd(), argv = process.argv.slice(2)) {
 
 async function main(cwd, argv, onFreed) {
   const { values: options, positionals } = parseArgs({
-    args: argv.map((arg) => ALIASES[arg] ?? arg),
+    args: argv.map((arg) => ALIASES.get(arg) ?? arg),
     options: OPTIONS,
     allowPositionals: true,
   });
@@ -110,7 +113,10 @@ async function cleanFolders({ targets, kept, unreadable }, options, cwd, onFreed
   if (kept.length > 0) {
     console.log(ui.dim(`Left alone, because they may hold your own files: ${list(kept)}`));
   }
-  if (unreadable.length > 0) console.error(`Could not read: ${list(unreadable)}`);
+  if (unreadable.length > 0) {
+    process.exitCode = 1;
+    console.error(`Left alone, because they could not be read: ${list(unreadable)}`);
+  }
   if (targets.length === 0) return console.log("Nothing to clean up.");
 
   const reasonWidth = Math.max(12, ...targets.map((target) => target.reason.length));

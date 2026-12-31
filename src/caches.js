@@ -20,8 +20,13 @@ const TOOLS = [
 export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
   let freed = 0;
   for (const { name, find, clean, folder = "" } of TOOLS) {
-    const found = await runAtHome(find).catch(() => "");
-    if (!path.isAbsolute(found)) continue; // not installed
+    let found = "";
+    try {
+      found = await runAtHome(find, 30_000);
+    } catch (error) {
+      if (error.killed) onResult({ name, size: 0, error: new Error("no answer in 30 seconds") });
+    }
+    if (!path.isAbsolute(found)) continue; // not installed, or its cache is turned off
 
     const cache = path.join(found, folder);
     const before = measure(cache).size;
@@ -41,9 +46,10 @@ export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
  * Package managers read settings from the folder they start in. Starting in the home folder keeps
  * the project that is being cleaned from having a say.
  */
-function runAtHome(command) {
+function runAtHome(command, timeout = 0) {
   return new Promise((resolve, reject) => {
-    const child = exec(command, { cwd: os.homedir(), env: trustedEnv() }, (error, stdout) => {
+    const options = { cwd: os.homedir(), env: trustedEnv(), timeout };
+    const child = exec(command, options, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout.trim());
     });

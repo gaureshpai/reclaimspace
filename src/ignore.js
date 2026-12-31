@@ -43,6 +43,17 @@ export function matches(fullPath, patterns) {
   });
 }
 
+/** The patterns that name something inside a folder, as `dist/keep` does for `dist`. */
+export function namesInside(folder, patterns) {
+  return patterns.filter((pattern) => {
+    const globs = pattern.split(/[\\/]/).filter(Boolean);
+    return globs.some((glob, i) => {
+      const start = globs.slice(0, i + 1).join("/");
+      return i < globs.length - 1 && glob !== "**" && matches(folder, [start]);
+    });
+  });
+}
+
 /** Turns `./x`, `../x` and paths through symlinks into the real path, which is what gets compared. */
 export function resolvePattern(pattern, base = "") {
   const full = /^\.\.?([\\/]|$)/.test(pattern) ? path.resolve(base, pattern) : pattern;
@@ -53,17 +64,19 @@ export function resolvePattern(pattern, base = "") {
   }
 }
 
-/** Patterns from a config file, one per line. A missing file means no patterns. */
-export function readPatterns(file) {
-  let raw;
+function readText(file) {
   try {
-    raw = fs.readFileSync(file);
+    const raw = fs.readFileSync(file);
+    return raw.toString(raw[0] === 0xff ? "utf16le" : "utf8"); // Windows PowerShell writes UTF-16
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (error.code === "ENOENT") return "";
     throw error;
   }
-  const text = raw.toString(raw[0] === 0xff ? "utf16le" : "utf8"); // Windows PowerShell writes UTF-16
-  return text
+}
+
+/** Patterns from a config file, one per line. A missing file means no patterns. */
+export function readPatterns(file) {
+  return readText(file)
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"))
@@ -84,6 +97,6 @@ export function savePatterns(patterns) {
   const saved = readPatterns(file);
   const added = patterns.filter((pattern) => !saved.includes(pattern));
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (added.length > 0) fs.appendFileSync(file, `\n${added.join("\n")}\n`);
+  if (added.length > 0) fs.writeFileSync(file, `${readText(file)}\n${added.join("\n")}\n`);
   return file;
 }

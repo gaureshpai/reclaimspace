@@ -14,8 +14,9 @@ export function sandbox(files = {}) {
   const dir = path.join(base, "work");
   fs.mkdirSync(home);
   fs.mkdirSync(dir);
+  const outside = Object.entries(process.env).filter(([name]) => !/^git_/i.test(name));
   const env = {
-    ...process.env,
+    ...Object.fromEntries(outside),
     HOME: home,
     USERPROFILE: home,
     APPDATA: path.join(home, "AppData"),
@@ -38,6 +39,7 @@ export function sandbox(files = {}) {
     git: (...args) =>
       execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
         cwd: dir,
+        env,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }),

@@ -43,7 +43,7 @@ npx reclaimspace --deep-clean           # clear npm, pnpm, yarn and pip download
 | `--deep-clean` | `-dc` | Clear package manager caches. On its own it does only that; with `--yes`, `--dry` or a folder it runs after the clean-up. |
 | `--help`, `--version` | `-h`, `-v` | |
 
-It exits with 1 if anything went wrong, including a folder that could not be deleted.
+It exits with 1 if anything went wrong, including a folder that could not be read or deleted.
 
 ## What it will and won't delete
 
@@ -67,15 +67,15 @@ In a git repository, git has the last word:
 
 The tool names the folders it left alone for these reasons. It also:
 
-- never offers a folder that holds a git repository of its own;
+- never offers a folder that holds a git repository, or that it could not read completely;
 - never searches hidden folders, installed apps or `node_modules`, unless you start in a hidden folder or an app yourself;
 - never offers anything directly inside your home folder;
 - never follows symlinks, and refuses to search a whole disk;
-- never deletes without `--yes` when there is no terminal to ask in.
+- never deletes a folder without `--yes` when there is no terminal to ask in. `--deep-clean` on its own never asks: it only clears caches.
 
 Outside a git repository, the file next to a `dist` or `build` folder decides. Look at `--dry` first if you keep hand-written files in folders with those names.
 
-Sizes are what you get back. Files that pnpm or bun hard-link from their store free nothing until the store is cleaned, so they are not counted; add `--deep-clean` to clean the store as well.
+Sizes are what you get back. Files that pnpm or bun hard-link from their store free nothing until the store is cleaned, so they are not counted. `--deep-clean` cleans pnpm's store as well, but not bun's.
 
 ## Leaving folders alone
 
@@ -90,7 +90,7 @@ web/dist
 packages/*/build
 ```
 
-A pattern protects a whole folder. It can't protect one file inside a folder that is deleted.
+A pattern that names something inside a folder that would be deleted, such as `dist/keep`, keeps the whole `dist`. So does a `.reclaimspacerc` file in it. A bare name such as `keep` doesn't: packages in `node_modules` hold folders with all kinds of names.
 
 `--ignore "legacy" --save` writes to a global file instead: `~/.config/reclaimspace/.reclaimspacerc` on Linux, `~/Library/Application Support/reclaimspace/.reclaimspacerc` on macOS, `%APPDATA%\reclaimspace\.reclaimspacerc` on Windows.
 

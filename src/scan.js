@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { setImmediate as breathe } from "node:timers/promises";
 import { trustedEnv } from "./env.js";
-import { matches, RC_FILE, readPatterns, resolvePattern } from "./ignore.js";
+import { matches, namesInside, RC_FILE, readPatterns, resolvePattern } from "./ignore.js";
 import { RULES, SKIP } from "./rules.js";
 
 /** Where home folders live. Tools keep state such as ~/.cache in them, so nothing directly there is offered. */
@@ -61,6 +61,7 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
     const patterns = names.has(RC_FILE)
       ? [...parentPatterns, ...readPatterns(path.join(dir, RC_FILE))]
       : parentPatterns;
+    if (matches(dir, patterns)) return; // its own config file says so
 
     const candidates = [];
     for (const entry of entries) {
@@ -71,7 +72,7 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
       const next = { dir: folder, inGit, patterns };
       if (include.length > 0) {
         if (matches(folder, include)) {
-          found.set(folder, "--include");
+          found.set(folder, { reason: "--include", patterns });
           continue;
         }
       } else if (dir !== home && !HOMES.test(path.dirname(dir))) {
@@ -102,7 +103,8 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
               kept.add(candidate.folder);
               searchLater(candidate.next);
             } else {
-              found.set(candidate.folder, candidate.reason);
+              const { reason, next } = candidate;
+              found.set(candidate.folder, { reason, patterns: next.patterns });
             }
           }
         }),
@@ -111,11 +113,11 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   }
 
   const targets = [];
-  for (const [folder, reason] of found) {
+  for (const [folder, { reason, patterns }] of found) {
     if (parentsOf(folder).some((parent) => found.has(parent))) continue;
-    const { size, holdsRepository } = measure(folder);
-    if (holdsRepository) {
-      kept.add(folder); // its commits may exist nowhere else
+    const { size, precious, unread } = measure(folder, namesInside(folder, patterns));
+    if (precious || unread || fs.existsSync(path.join(folder, RC_FILE))) {
+      (unread ? unreadable : kept).add(folder);
       continue;
     }
     try {
@@ -138,26 +140,32 @@ export async function remove(target) {
 }
 
 /**
- * Counts the bytes that deleting a folder gives back, and looks for a git repository in it.
- * Hard-linked files (pnpm, bun) free nothing by themselves, so they do not count.
+ * Counts the bytes that deleting a folder gives back. A file with hard links elsewhere, such as in
+ * the pnpm store, frees nothing, so it counts only when its last link is in the folder too.
+ *
+ * `precious` says that it holds a git repository, whose commits may exist nowhere else, or
+ * something to ignore. `unread` says that a part could not be checked for those.
  */
-export function measure(folder) {
-  const total = { size: 0, holdsRepository: false };
+export function measure(folder, ignore = [], links = new Map()) {
+  const total = { size: 0, precious: false, unread: false };
   try {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
-      if (entry.name === ".git") total.holdsRepository = true;
+      if (entry.name === ".git" || (ignore.length > 0 && matches(full, ignore)))
+        total.precious = true;
       if (entry.isDirectory()) {
-        const inner = measure(full);
+        const inner = measure(full, ignore, links);
         total.size += inner.size;
-        total.holdsRepository ||= inner.holdsRepository;
+        total.precious ||= inner.precious;
+        total.unread ||= inner.unread;
       } else {
         const stats = fs.lstatSync(full, { throwIfNoEntry: false });
-        if (stats?.nlink === 1) total.size += stats.size;
+        if (stats?.nlink > 1) links.set(stats.ino, (links.get(stats.ino) ?? 0) + 1);
+        if (stats?.nlink === (links.get(stats?.ino) ?? 1)) total.size += stats.size;
       }
     }
-  } catch {
-    // Unreadable, or deleted meanwhile: count what was seen.
+  } catch (error) {
+    if (error.code !== "ENOENT") total.unread = true; // otherwise it was deleted meanwhile
   }
   return total;
 }
@@ -173,7 +181,7 @@ function startAt(folder, ignore) {
   const parents = parentsOf(dir);
   const patterns = [
     ...ignore,
-    ...parents.flatMap((parent) => readPatterns(path.join(parent, RC_FILE))),
+    ...[dir, ...parents].flatMap((parent) => readPatterns(path.join(parent, RC_FILE))),
   ];
   for (const pattern of patterns) {
     if ([dir, ...parents].some((parent) => matches(parent, [pattern]))) {

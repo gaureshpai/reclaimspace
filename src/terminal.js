@@ -83,12 +83,15 @@ export function choose(rows, header) {
     if (drawn > 0) stdout.write(`\x1b[${drawn}A\x1b[J`);
   }
 
+  const restore = () => stdout.write("\x1b[?25h\x1b[?7h");
+
   return new Promise((resolve) => {
     function finish(result) {
       stdin.off("keypress", onKey);
       stdin.setRawMode(false).pause();
       erase();
-      stdout.write("\x1b[?25h\x1b[?7h");
+      process.off("exit", restore);
+      restore();
       resolve(result);
     }
 
@@ -113,6 +116,7 @@ export function choose(rows, header) {
 
     const toggle = (index) => (chosen.has(index) ? chosen.delete(index) : chosen.add(index));
 
+    process.once("exit", restore); // for a signal that ends the program from outside
     readline.emitKeypressEvents(stdin);
     stdin.setRawMode(true).on("keypress", onKey).resume();
     draw();

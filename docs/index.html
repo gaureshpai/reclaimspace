@@ -253,12 +253,18 @@
             never offers a folder with files that git tracks or doesn't ignore, and tells you which
             ones (<code>node_modules</code> and Python caches may be un-ignored);
           </li>
-          <li>never offers a folder that holds a git repository of its own;</li>
-          <li>never searches hidden folders, installed apps or <code>node_modules</code>;</li>
+          <li>
+            never offers a folder that holds a git repository, or that it could not read completely;
+          </li>
+          <li>
+            never searches hidden folders, installed apps or <code>node_modules</code>, unless you
+            start in a hidden folder or an app yourself;
+          </li>
           <li>never offers anything directly inside your home folder;</li>
           <li>never follows symlinks, and refuses to search a whole disk;</li>
           <li>
-            never deletes without <code>--yes</code> when there is no terminal to ask in.
+            never deletes a folder without <code>--yes</code> when there is no terminal to ask in.
+            <code>--deep-clean</code> on its own never asks: it only clears caches.
           </li>
         </ul>
         <p>

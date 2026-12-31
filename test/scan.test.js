@@ -174,6 +174,24 @@ test("a folder that holds a git repository is kept", async () => {
   assert.deepEqual(names(box, kept), ["dist", "vendor"]);
 });
 
+test("a folder with something to ignore inside it is kept whole", async () => {
+  const box = sandbox();
+  for (const name of ["a", "b", "c"]) {
+    box.write({ [`${name}/package.json`]: "{}", [`${name}/dist/keep/i`]: "" });
+  }
+  box.write({ "b/dist/.reclaimspacerc": "keep" });
+  assert.deepEqual(await found(box, { ignore: ["a/dist/keep", "c/dist/gone"] }), ["c/dist"]);
+  const include = ["dist"];
+  assert.deepEqual(await found(box, { ignore: ["a/dist/keep"], include }), ["c/dist"]);
+});
+
+test("a config file can protect the folder it is in, wherever the search starts", async () => {
+  const box = sandbox({ "legacy/.reclaimspacerc": ".", "legacy/package.json": "{}" });
+  box.write({ "legacy/node_modules/i": "" });
+  assert.deepEqual(await found(box), []);
+  await assert.rejects(scan([path.join(box.dir, "legacy")]), /ignore pattern/);
+});
+
 test("a virtual environment with a project inside it is not offered", async () => {
   const box = sandbox({
     "a/env/pyvenv.cfg": "",
@@ -218,19 +236,22 @@ test("refuses the disk root, node_modules, .git, files and missing folders", asy
   await assert.rejects(scan([path.join(box.dir, "nope")]), /no such folder/);
 });
 
-test("sizes leave out hard-linked files, and rows are largest first", async () => {
+test("sizes leave out files that have links elsewhere, and rows are largest first", async () => {
   const box = sandbox({
     "a/package.json": "{}",
     "a/node_modules/own": "x".repeat(10),
     "b/package.json": "{}",
     "b/node_modules/own": "x".repeat(500),
     store: "x".repeat(9000),
+    "c/Cargo.toml": "",
+    "c/target/deps/app": "x".repeat(70),
   });
+  fs.linkSync(path.join(box.dir, "c/target/deps/app"), path.join(box.dir, "c/target/app"));
   fs.linkSync(path.join(box.dir, "store"), path.join(box.dir, "a/node_modules/linked"));
   const { targets } = await scan([box.dir]);
   assert.deepEqual(
     targets.map((target) => target.size),
-    [500, 10],
+    [500, 70, 10],
   );
 });
 

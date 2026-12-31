@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { globalConfigFile, matches } from "../src/ignore.js";
+import { globalConfigFile, matches, namesInside } from "../src/ignore.js";
 
 const at = (file) => file.split("/").join(path.sep);
 
@@ -28,6 +28,12 @@ test("patterns match the end of a path, at any depth", () => {
     ["/code/web", "/"],
   ];
   for (const [file, pattern] of no) assert.ok(!matches(at(file), [pattern]), `${pattern} ${file}`);
+});
+
+test("a pattern can name something inside a folder", () => {
+  const inside = (...patterns) => namesInside(at("/code/web/dist"), patterns);
+  const yes = ["dist/keep", "web/dist/a/b", "/code/web/dist/keep", "*/keep"];
+  assert.deepEqual(inside(...yes, "keep", "web/dist", "src/keep", "**/keep"), yes);
 });
 
 test("no pattern can make matching hang", () => {
