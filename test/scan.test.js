@@ -235,6 +235,21 @@ test("does not follow a symlink that takes a folder's place during the scan", as
   assert.equal(dirs.length, 0);
 });
 
+test("a folder that is replaced during the scan is not offered", async () => {
+  const files = { "a/package.json": "{}", "a/dist/i": "", "b/package.json": "{}", "b/dist/i": "" };
+  const box = sandbox(files);
+  const onProgress = () => {
+    for (const name of ["a", "b"]) {
+      if (box.has(`${name}/old`)) return;
+      fs.renameSync(path.join(box.dir, name, "dist"), path.join(box.dir, name, "old"));
+      box.write({ [`${name}/dist/new`]: "" });
+    }
+  };
+  const { targets } = await scan([box.dir], { onProgress });
+  assert.equal(targets.length, 1); // the one that was finished before
+  await assert.rejects(remove(targets[0]), /replaced/);
+});
+
 test("overlapping folders are searched once", async () => {
   const box = sandbox({ "a/package.json": "{}", "a/dist/sub/package.json": "{}" });
   box.write({ "a/dist/sub/node_modules/i": "" });

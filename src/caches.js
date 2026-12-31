@@ -1,4 +1,4 @@
-import { exec, execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +21,7 @@ const windows = process.platform === "win32";
 
 /**
  * Clears the download cache of every installed package manager, or only measures it when `dry`.
- * `onResult` gets `skipped`, a reason, for a package manager that does not tell where its cache is.
+ * `onResult` gets `skipped` instead of `error` for a package manager that does not tell where its cache is.
  */
 export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
   let freed = 0;
@@ -32,8 +32,7 @@ export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
       found = await runAtHome(find, 30_000);
       if (!path.isAbsolute(found)) throw new Error("it names no cache folder");
     } catch (error) {
-      const [first, second] = error.message.split("\n"); // the first line only repeats the command
-      onResult({ name, size: 0, skipped: second || first });
+      onResult({ name, size: 0, [error.late ? "error" : "skipped"]: error });
       continue;
     }
 
@@ -66,22 +65,28 @@ function installed(name) {
 export function runAtHome(command, timeout) {
   return new Promise((resolve, reject) => {
     const options = { cwd: os.homedir(), env: trustedEnv() };
-    let timer;
-    let late = false;
-    // With "exec" the shell becomes the program, so that stopping it stops the program.
-    const child = exec(windows ? command : `exec ${command}`, options, (error, stdout) => {
-      clearTimeout(timer);
-      if (late) reject(new Error(`no answer in ${timeout / 1000} seconds`));
-      else if (error) reject(error);
-      else resolve(stdout.trim());
+    const child = spawn(command, {
+      ...options,
+      shell: true,
+      stdio: ["ignore", "pipe", "pipe"], // never wait for an answer
+      detached: Boolean(timeout) && !windows, // a process group, which can be stopped as a whole
     });
-    child.stdin.end(); // never wait for an answer
-    if (timeout) {
-      timer = setTimeout(() => {
-        late = true;
-        if (windows) execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], options);
-        else child.kill();
-      }, timeout);
-    }
+    let output = "";
+    let errors = "";
+    child.stdout.on("data", (data) => (output += data));
+    child.stderr.on("data", (data) => (errors += data));
+
+    const stop = () => {
+      reject(Object.assign(new Error(`no answer in ${timeout / 1000} seconds`), { late: true }));
+      if (windows) execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], options, () => {});
+      else process.kill(-child.pid, "SIGKILL"); // a negative number means the whole group
+    };
+    const timer = timeout && setTimeout(stop, timeout);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(output.trim());
+      else reject(new Error(errors.trim().split("\n")[0] || `"${command}" failed`));
+    });
   });
 }

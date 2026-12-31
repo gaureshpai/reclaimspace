@@ -177,7 +177,7 @@ async function cleanCachesAndReport(dry, onFreed) {
       if (error) process.exitCode = 1;
       let result = ui.formatSize(size);
       if (error) result = ui.red(ui.printable(error.message));
-      if (skipped) result = ui.dim(`skipped: ${ui.printable(skipped)}`);
+      if (skipped) result = ui.dim(`skipped: ${ui.printable(skipped.message)}`);
       console.log(`${name.padEnd(4)} cache  ${result}`);
     },
   });

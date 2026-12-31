@@ -58,7 +58,7 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   }
 
   function searchFolder(dir, parentInGit, parentPatterns, projects) {
-    if (!fs.lstatSync(dir).isDirectory()) return; // a symlink took its place since it was listed
+    if (!look(dir)?.isDirectory()) return; // a symlink took its place since it was listed
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const names = new Set(entries.map((entry) => entry.name));
     const inGit = parentInGit || names.has(".git");
@@ -76,14 +76,15 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
       const next = { dir: folder, inGit, patterns };
       if (include.length > 0) {
         if (matches(folder, include)) {
-          found.set(folder, { reason: "--include", patterns });
+          found.set(folder, { reason: "--include", patterns, stats: look(folder) });
           continue;
         }
       } else if (dir !== home && !HOMES.test(path.dirname(dir))) {
         const rule = RULES.find((candidate) => candidate.names.includes(name));
         const reason = rule && proof(rule, folder, names);
         if (reason) {
-          candidates.push({ name, folder, reason, next, unmistakable: rule.unmistakable });
+          const stats = look(folder);
+          candidates.push({ name, folder, reason, next, stats, unmistakable: rule.unmistakable });
           continue;
         }
       }
@@ -107,8 +108,8 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
               kept.add(candidate.folder);
               searchLater(candidate.next);
             } else {
-              const { reason, next } = candidate;
-              found.set(candidate.folder, { reason, patterns: next.patterns });
+              const { folder, reason, next, stats } = candidate;
+              found.set(folder, { reason, patterns: next.patterns, stats });
             }
           }
         }),
@@ -117,19 +118,17 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   }
 
   const targets = [];
-  for (const [folder, { reason, patterns }] of found) {
+  for (const [folder, { reason, patterns, stats }] of found) {
     if (parentsOf(folder).some((parent) => found.has(parent))) continue;
     const { size, precious, unread } = measure(folder, namesInside(folder, patterns));
     if (precious || unread) {
       (unread ? unreadable : kept).add(folder);
       continue;
     }
-    try {
-      const { ino, mtime } = fs.lstatSync(folder);
-      targets.push({ path: folder, size, modified: mtime, reason, ino });
-    } catch (error) {
-      if (error.code !== "ENOENT") unreadable.add(folder); // otherwise it is gone by now
-    }
+    const now = look(folder);
+    if (now?.isDirectory() && now.ino === stats?.ino) {
+      targets.push({ path: folder, size, modified: now.mtime, reason, ino: now.ino });
+    } // otherwise it is gone or was replaced since it was listed
     onProgress(searched.size);
     await breathe();
   }
@@ -137,10 +136,13 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   return { targets, kept: [...kept].sort(), unreadable: [...unreadable].sort() };
 }
 
+/** What is at a path, without following a symlink there. Undefined when there is nothing. */
+const look = (file) => fs.lstatSync(file, { throwIfNoEntry: false });
+
 /** Deletes one scan result, unless something else took its place or a parent's place since. */
 export async function remove(target) {
   const moved = fs.realpathSync.native(target.path) !== target.path;
-  if (moved || fs.lstatSync(target.path).ino !== target.ino) {
+  if (moved || look(target.path)?.ino !== target.ino) {
     throw new Error("it was moved or replaced after the scan");
   }
   await fs.promises.rm(target.path, { recursive: true, maxRetries: 3, retryDelay: 500 });
@@ -155,19 +157,19 @@ export async function remove(target) {
 export function measure(folder, ignore = [], links = new Map()) {
   const total = { size: 0, precious: false, unread: false };
   try {
-    if (!fs.lstatSync(folder).isDirectory()) return total; // replaced since it was listed
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
       if (PRECIOUS.includes(entry.name) || (ignore.length > 0 && matches(full, ignore))) {
         total.precious = true;
       }
-      if (entry.isDirectory()) {
+      // Checked again, because a symlink can take its place after it was listed.
+      if (entry.isDirectory() && look(full)?.isDirectory()) {
         const inner = measure(full, ignore, links);
         total.size += inner.size;
         total.precious ||= inner.precious;
         total.unread ||= inner.unread;
       } else {
-        const stats = fs.lstatSync(full, { throwIfNoEntry: false });
+        const stats = look(full);
         const file = stats?.nlink > 1 && `${stats.dev}:${stats.ino}`;
         if (file) links.set(file, (links.get(file) ?? 0) + 1);
         if (stats?.nlink === (links.get(file) ?? 1)) total.size += stats.size;

@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { runAtHome } from "../src/caches.js";
 import { BIN, sandbox } from "./helpers.js";
 
@@ -175,7 +176,8 @@ test("--deep-clean runs package managers from the home folder only", { skip: !po
   const tool = `#!/bin/sh
 echo "$PWD $*" >> "$HOME/calls"
 case "$*" in "cache dir") echo "$HOME/pip" ;; "cache purge") /bin/rm "$HOME/pip/wheel" ;; *) exit 1 ;; esac`;
-  box.write({ "bin/pip": tool, "pip/wheel": "x".repeat(4096) }, box.home);
+  box.write({ "bin/pip": tool, "disk2/wheel": "x".repeat(4096) }, box.home);
+  fs.symlinkSync(path.join(box.home, "disk2"), path.join(box.home, "pip"));
   box.write({ "bin/npm": "#!/bin/sh\necho broken >&2; exit 1" }, box.home);
   for (const name of fs.readdirSync(path.join(box.home, "bin"))) {
     fs.chmodSync(path.join(box.home, "bin", name), 0o755);
@@ -197,14 +199,20 @@ case "$*" in "cache dir") echo "$HOME/pip" ;; "cache purge") /bin/rm "$HOME/pip/
   assert.ok(calls.every((call) => call.startsWith(`${box.home} `)));
 });
 
-test("a program that gives no answer in time is stopped", async () => {
+test("a program that gives no answer in time is stopped, with what it started", async () => {
   const box = sandbox();
-  const pid = path.join(box.dir, "pid");
-  const code = `require("fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid)); setInterval(() => {}, 1000)`;
-  box.write({ "hang.cjs": code });
+  const beat = path.join(box.dir, "beat");
+  box.write({
+    "hang.cjs": `
+      if (process.argv[2]) setInterval(() => require("fs").appendFileSync(process.argv[2], "."), 50);
+      else require("child_process").spawn(process.execPath, [__filename, ${JSON.stringify(beat)}], { stdio: "inherit" });`,
+  });
   const command = `"${process.execPath}" "${path.join(box.dir, "hang.cjs")}"`;
   await assert.rejects(runAtHome(command, 3000), /no answer in 3 seconds/);
-  assert.throws(() => process.kill(Number(fs.readFileSync(pid, "utf8")), 0), { code: "ESRCH" });
+  await setTimeout(1000);
+  const beats = fs.statSync(beat).size;
+  await setTimeout(500);
+  assert.equal(fs.statSync(beat).size, beats);
 });
 
 /** Runs the tool in a real terminal and types keys, one every 0.3 s. Needs util-linux `script`. */
