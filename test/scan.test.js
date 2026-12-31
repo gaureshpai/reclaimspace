@@ -134,7 +134,7 @@ test("when git cannot answer, nothing in the repository is offered", { skip: noG
 });
 
 test("a scanned repository cannot start programs", { skip: noGit }, async () => {
-  const box = sandbox({ "package.json": "{}", "node_modules/i": "", "src/i": "", "docs/i": "" });
+  const box = sandbox({ "package.json": "{}", "node_modules/i": "", "src/i": "1", "docs/i": "2" });
   box.git("init", "-q");
   box.git("add", "src", "docs", "package.json");
   box.git("commit", "-qm", "x");
