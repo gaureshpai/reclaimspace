@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { cleanCaches } from "./caches.js";
-import { globalConfigFile, RC_FILE, readPatterns, resolvePattern, savePatterns } from "./ignore.js";
+import { globalConfigFile, readPatterns, resolvePattern, savePatterns } from "./ignore.js";
 import { remove, scan } from "./scan.js";
 import * as ui from "./terminal.js";
 
@@ -87,9 +87,8 @@ async function main(cwd, argv, onFreed) {
   if (!cachesOnly) {
     const folders = positionals.length ? positionals.map((dir) => path.resolve(cwd, dir)) : [cwd];
     const saved = readPatterns(globalConfigFile());
-    const local = readPatterns(path.join(cwd, RC_FILE));
     const result = await scan(folders, {
-      ignore: [...saved, ...local, ...ignore],
+      ignore: [...saved, ...ignore],
       include,
       onProgress: (searched) => ui.status(`Searching... ${ui.count(searched)}`),
     });

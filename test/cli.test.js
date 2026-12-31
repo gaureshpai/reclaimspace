@@ -121,6 +121,13 @@ test(".reclaimspacerc counts wherever it is", () => {
   assert.ok(box.has("sub/keep/node_modules"));
 });
 
+test("the config file of the current folder says nothing about other folders", () => {
+  const box = sandbox({ "a/.reclaimspacerc": "legacy", "b/legacy/package.json": "{}" });
+  box.write({ "b/legacy/node_modules/i": "" });
+  box.run(["--yes", "../b"], { cwd: path.join(box.dir, "a") });
+  assert.ok(!box.has("b/legacy/node_modules"));
+});
+
 test("nothing directly in the home folder is offered", () => {
   const box = sandbox();
   box.write({ ...PROJECT, ".cache/i": "", "code/package.json": "{}" }, box.home);

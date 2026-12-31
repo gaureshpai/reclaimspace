@@ -255,7 +255,7 @@ test("sizes leave out files that have links elsewhere, and rows are largest firs
   );
 });
 
-test("remove deletes the folder, but not through a symlink that replaced it", async () => {
+test("remove deletes the folder, but not what took its place", async () => {
   const box = sandbox({ "a/package.json": "{}", "a/node_modules/i": "" });
   box.write({ "node_modules/precious": "" }, box.home);
   const { targets } = await scan([box.dir]);
@@ -267,6 +267,12 @@ test("remove deletes the folder, but not through a symlink that replaced it", as
     fs.unlinkSync(path.join(box.dir, "a"));
     fs.renameSync(path.join(box.dir, "moved"), path.join(box.dir, "a"));
   }
+  fs.renameSync(path.join(box.dir, "a/node_modules"), path.join(box.dir, "scanned"));
+  box.write({ "a/node_modules/new": "" });
+  await assert.rejects(remove(targets[0]), /replaced/);
+  assert.ok(box.has("a/node_modules/new"));
+  fs.rmSync(path.join(box.dir, "a/node_modules"), { recursive: true });
+  fs.renameSync(path.join(box.dir, "scanned"), path.join(box.dir, "a/node_modules"));
   await remove(targets[0]);
   assert.ok(!box.has("a/node_modules"));
   assert.ok(box.has("a/package.json"));

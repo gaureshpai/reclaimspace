@@ -25,7 +25,7 @@ const PRECIOUS = [".git", RC_FILE];
  * @param {string[]} [options.include] Offer exactly these names instead of the built-in rules.
  * @param {(searched: number) => void} [options.onProgress] Called now and then during the search.
  * @returns {Promise<{
- *   targets: {path: string, size: number, modified: Date, reason: string}[],
+ *   targets: {path: string, size: number, modified: Date, reason: string, ino: number}[],
  *   kept: string[],
  *   unreadable: string[],
  * }>} `kept` holds known folders that may contain the user's own files.
@@ -124,7 +124,8 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
       continue;
     }
     try {
-      targets.push({ path: folder, size, modified: fs.lstatSync(folder).mtime, reason });
+      const { ino, mtime } = fs.lstatSync(folder);
+      targets.push({ path: folder, size, modified: mtime, reason, ino });
     } catch (error) {
       if (error.code !== "ENOENT") unreadable.add(folder); // otherwise it is gone by now
     }
@@ -135,10 +136,12 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   return { targets, kept: [...kept].sort(), unreadable: [...unreadable].sort() };
 }
 
-/** Deletes one scan result, unless a symlink took its place or a parent's place since the scan. */
+/** Deletes one scan result, unless something else took its place or a parent's place since. */
 export async function remove(target) {
-  if (fs.realpathSync.native(target.path) !== target.path)
-    throw new Error("it moved after the scan");
+  const moved = fs.realpathSync.native(target.path) !== target.path;
+  if (moved || fs.lstatSync(target.path).ino !== target.ino) {
+    throw new Error("it was moved or replaced after the scan");
+  }
   await fs.promises.rm(target.path, { recursive: true, maxRetries: 3, retryDelay: 500 });
 }
 
