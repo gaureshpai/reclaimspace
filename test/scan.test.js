@@ -179,7 +179,7 @@ test("a folder with something to ignore inside it is kept whole", async () => {
   for (const name of ["a", "b", "c"]) {
     box.write({ [`${name}/package.json`]: "{}", [`${name}/dist/keep/i`]: "" });
   }
-  box.write({ "b/dist/.reclaimspacerc": "keep" });
+  box.write({ "b/dist/keep/.reclaimspacerc": "i" });
   assert.deepEqual(await found(box, { ignore: ["a/dist/keep", "c/dist/gone"] }), ["c/dist"]);
   const include = ["dist"];
   assert.deepEqual(await found(box, { ignore: ["a/dist/keep"], include }), ["c/dist"]);

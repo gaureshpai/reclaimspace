@@ -33,7 +33,7 @@ test("patterns match the end of a path, at any depth", () => {
 test("a pattern can name something inside a folder", () => {
   const inside = (...patterns) => namesInside(at("/code/web/dist"), patterns);
   const yes = ["dist/keep", "web/dist/a/b", "/code/web/dist/keep", "*/keep"];
-  assert.deepEqual(inside(...yes, "keep", "web/dist", "src/keep", "**/keep"), yes);
+  assert.deepEqual(inside(...yes, "keep", "web/dist", "src/keep", "**/keep", "web/**/keep"), yes);
 });
 
 test("no pattern can make matching hang", () => {

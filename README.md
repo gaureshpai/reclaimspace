@@ -90,7 +90,7 @@ web/dist
 packages/*/build
 ```
 
-A pattern that names something inside a folder that would be deleted, such as `dist/keep`, keeps the whole `dist`. So does a `.reclaimspacerc` file in it. A bare name such as `keep` doesn't: packages in `node_modules` hold folders with all kinds of names.
+A pattern that names something inside a folder that would be deleted, such as `dist/keep`, keeps the whole `dist`. So does a `.reclaimspacerc` file anywhere in it. Names on their own, such as `keep`, and names after `**`, such as `src/**/keep`, don't do that: they protect the folders that the search reaches. Otherwise `--ignore build` would keep every Rust `target`, because Cargo makes a `build` folder in it.
 
 `--ignore "legacy" --save` writes to a global file instead: `~/.config/reclaimspace/.reclaimspacerc` on Linux, `~/Library/Application Support/reclaimspace/.reclaimspacerc` on macOS, `%APPDATA%\reclaimspace\.reclaimspacerc` on Windows.
 

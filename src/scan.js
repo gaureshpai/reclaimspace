@@ -10,6 +10,9 @@ import { RULES, SKIP } from "./rules.js";
 /** Where home folders live. Tools keep state such as ~/.cache in them, so nothing directly there is offered. */
 const HOMES = /^(\/home|\/Users|[a-z]:\\Users)$/i;
 
+/** What a folder must not hold: commits that may exist nowhere else, or the user's own settings. */
+const PRECIOUS = [".git", RC_FILE];
+
 /**
  * Finds folders that can be deleted and rebuilt. Symlinks are never followed.
  *
@@ -116,7 +119,7 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
   for (const [folder, { reason, patterns }] of found) {
     if (parentsOf(folder).some((parent) => found.has(parent))) continue;
     const { size, precious, unread } = measure(folder, namesInside(folder, patterns));
-    if (precious || unread || fs.existsSync(path.join(folder, RC_FILE))) {
+    if (precious || unread) {
       (unread ? unreadable : kept).add(folder);
       continue;
     }
@@ -143,16 +146,16 @@ export async function remove(target) {
  * Counts the bytes that deleting a folder gives back. A file with hard links elsewhere, such as in
  * the pnpm store, frees nothing, so it counts only when its last link is in the folder too.
  *
- * `precious` says that it holds a git repository, whose commits may exist nowhere else, or
- * something to ignore. `unread` says that a part could not be checked for those.
+ * `precious` says that it holds something to keep. `unread` says that a part could not be checked.
  */
 export function measure(folder, ignore = [], links = new Map()) {
   const total = { size: 0, precious: false, unread: false };
   try {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
-      if (entry.name === ".git" || (ignore.length > 0 && matches(full, ignore)))
+      if (PRECIOUS.includes(entry.name) || (ignore.length > 0 && matches(full, ignore))) {
         total.precious = true;
+      }
       if (entry.isDirectory()) {
         const inner = measure(full, ignore, links);
         total.size += inner.size;
