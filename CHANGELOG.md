@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-31
 
 - **A name is no longer enough to delete a folder.** It is offered only when a file such as `package.json` or `Cargo.toml` shows that it can be rebuilt, and never when git would miss it.
 - **Fixed:** `--yes` could delete git branches named like `build/...`, hand-written `build` and `vendor` folders, globally installed tools and editor extensions.

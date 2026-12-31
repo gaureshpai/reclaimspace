@@ -62,6 +62,7 @@ test("mistakes on the command line stop the run before anything is deleted", () 
     ["--yes", "--include", ""],
     ["--yes", "--include", "dist,,"],
     ["--yes", "--save"],
+    ["--yes", ""],
   ];
   for (const args of mistakes) {
     const { stderr, status } = box.run(args);
@@ -75,6 +76,8 @@ test("--ignore, --include and their short forms", () => {
   const box = sandbox({ ...PROJECT, ".next/i": "", "tmp-files/i": "" });
   box.run(["--yes", "--ignore", "node_modules, .next"]);
   box.run(["--yes", "-i", "node_modules", "-i", ".next"]);
+  assert.ok(box.has("node_modules") && box.has(".next"));
+  box.run(["--yes", "-i", "./node_modules", "-i", path.join(box.dir, ".next")]);
   assert.ok(box.has("node_modules") && box.has(".next"));
   box.run(["--yes", "-c", "tmp-*"]);
   assert.ok(!box.has("tmp-files") && box.has("node_modules"));
@@ -97,6 +100,9 @@ test(".reclaimspacerc counts wherever it is", () => {
   box.write({ "sub/.reclaimspacerc": "keep/", "sub/keep/package.json": "{}" });
   box.write({ "sub/keep/node_modules/i": "" });
   box.run(["--yes", "sub"]); // from inside the named folder
+  assert.ok(box.has("sub/keep/node_modules"));
+  box.write({ "sub/.reclaimspacerc": Buffer.from("\ufeffkeep\r\n", "utf16le") }); // PowerShell 5
+  box.run(["--yes", "sub"]);
   assert.ok(box.has("sub/keep/node_modules"));
 });
 
@@ -153,9 +159,9 @@ case "$*" in "cache dir") echo "$HOME/pip" ;; "cache purge") rm "$HOME/pip/wheel
 });
 
 /** Runs the tool in a real terminal and types keys, one every 0.3 s. Needs util-linux `script`. */
-function type(box, keys) {
+function type(box, keys, args = "") {
   const typed = keys.map((key) => `sleep 0.3; printf '${key}'`).join("; ");
-  const command = `(sleep 0.7; ${typed}; sleep 0.5) | script -qec "'${process.execPath}' '${BIN}'" /dev/null`;
+  const command = `(sleep 0.7; ${typed}; sleep 0.5) | script -qec "'${process.execPath}' '${BIN}' ${args}" /dev/null`;
   return execFileSync("bash", ["-c", command], { cwd: box.dir, env: box.env, encoding: "utf8" });
 }
 const hasScript = process.platform === "linux" && spawnSync("script", ["--version"]).status === 0;
@@ -174,6 +180,11 @@ test("the checklist: move, select, invert, quit", { skip: !hasScript }, () => {
   assert.match(type(box, ["a", "q"]), /Nothing deleted/);
   assert.match(type(box, ["a", "\\003"]), /Nothing deleted/);
   assert.equal(left(), "abc");
+  assert.doesNotMatch(
+    type(box, ["q"], ". --deep-clean"),
+    /cache/,
+    "quitting also skips the caches",
+  );
   const output = type(box, ["\\033[B", " ", "\\r"]);
   assert.match(output, /Enter delete 1 folder, 2\.0 KB/);
   assert.equal(left(), "ac");

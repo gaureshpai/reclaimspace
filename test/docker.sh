@@ -21,7 +21,7 @@ for image in "$@"; do
     reclaimspace --dry
     [ -d node_modules ]
     reclaimspace --yes
-    [ ! -d node_modules ] && [ -d src ]
+    if [ -d node_modules ] || [ ! -d src ]; then echo "wrong folders left"; exit 1; fi
 
     mkdir /tmp/api && cd /tmp/api
     mkdir node_modules && ln -s "$installed" node_modules/reclaimspace

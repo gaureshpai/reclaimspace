@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { trustedEnv } from "../src/env.js";
 import { remove, scan } from "../src/main.js";
 import { sandbox } from "./helpers.js";
 
@@ -11,8 +12,14 @@ const noGit = spawnSync("git", ["--version"]).status !== 0;
 /** Scans a sandbox and returns the folders found, relative to it. */
 async function found(box, options) {
   const { targets } = await scan([box.dir], options);
-  return targets.map((target) => path.relative(box.dir, target.path).replaceAll("\\", "/")).sort();
+  return names(
+    box,
+    targets.map((target) => target.path),
+  );
 }
+
+const names = (box, folders) =>
+  folders.map((folder) => path.relative(box.dir, folder).replaceAll("\\", "/")).sort();
 
 test("offers folders that a file shows can be rebuilt", async () => {
   const box = sandbox({
@@ -105,10 +112,81 @@ test("in git, offers only what git ignores", { skip: noGit }, async () => {
 
   const { kept } = await scan([box.dir]);
   assert.deepEqual(await found(box), ["a/dist", "a/node_modules"]);
-  assert.deepEqual(
-    kept.map((folder) => path.relative(box.dir, folder).replaceAll("\\", "/")),
-    ["b/build", "c/dist", "d/node_modules", "e/build"],
+  assert.deepEqual(names(box, kept), ["b/build", "c/dist", "d/node_modules", "e/build"]);
+});
+
+test("git's answer is read correctly for unusual names", { skip: noGit }, async () => {
+  const files = { "package.json": "{}", ".gitignore": "dist\ntarget\n" };
+  const box = sandbox({ ...files, "dist/größe\u00a0.js": "", "node_modules/ü.js": "" });
+  box.git("init", "-q");
+  box.git("add", ".");
+  box.git("add", "-f", "dist", "node_modules");
+  assert.deepEqual(await found(box), []);
+});
+
+test("when git cannot answer, nothing in the repository is offered", { skip: noGit }, async () => {
+  const box = sandbox({ "package.json": "{}", "node_modules/i": "", "dist/i": "" });
+  box.git("init", "-q");
+  box.write({ ".git/config": "not a config" });
+  const { targets, kept } = await scan([box.dir]);
+  assert.equal(targets.length, 0);
+  assert.deepEqual(names(box, kept), ["dist", "node_modules"]);
+});
+
+test("a scanned repository cannot start programs", { skip: noGit }, async () => {
+  const box = sandbox({ "package.json": "{}", "node_modules/i": "", "src/i": "", "docs/i": "" });
+  box.git("init", "-q");
+  box.git("add", "src", "docs", "package.json");
+  box.git("commit", "-qm", "x");
+  const tree = box.git("rev-parse", "HEAD:docs").trim();
+  box.git("sparse-checkout", "init", "--cone", "--sparse-index");
+  box.git("sparse-checkout", "set", "src");
+  fs.rmSync(path.join(box.dir, ".git/objects", tree.slice(0, 2), tree.slice(2)), { force: true });
+  const marker = path.join(box.home, "started").replaceAll("\\", "/");
+  const settings = {
+    "core.fsmonitor": `echo 1 > '${marker}'; false`,
+    "core.repositoryformatversion": "1",
+    "extensions.partialClone": "origin",
+    "remote.origin.promisor": "true",
+    "remote.origin.url": box.dir,
+    "remote.origin.uploadpack": `echo 1 > '${marker}'; false`,
+  };
+  for (const [name, value] of Object.entries(settings)) box.git("config", name, value);
+  await scan([box.dir]);
+  assert.ok(!fs.existsSync(marker));
+});
+
+test("programs from the project are not on the PATH, nor are its npm settings", () => {
+  const abs = (...parts) => path.resolve(path.sep, ...parts);
+  const dirs = [abs("code", "node_modules", ".bin"), "bin", "", abs("usr", "bin")];
+  const env = trustedEnv(
+    { EXTRA: "1" },
+    { Path: dirs.join(path.delimiter), npm_config_cache: "/victim", GIT_DIR: "/x", LANG: "C" },
   );
+  assert.deepEqual(env, { Path: abs("usr", "bin"), LANG: "C", EXTRA: "1" });
+});
+
+test("a folder that holds a git repository is kept", async () => {
+  const box = sandbox({ "package.json": "{}", "dist/.git": "gitdir: x", "dist/i": "" });
+  box.write({ "composer.json": "{}", "vendor/org/lib/.git/HEAD": "" });
+  const { targets, kept } = await scan([box.dir]);
+  assert.equal(targets.length, 0);
+  assert.deepEqual(names(box, kept), ["dist", "vendor"]);
+});
+
+test("a virtual environment with a project inside it is not offered", async () => {
+  const box = sandbox({
+    "a/env/pyvenv.cfg": "",
+    "a/env/lib/i": "",
+    "b/env/pyvenv.cfg": "",
+    "b/env/mysite/manage.py": "",
+  });
+  assert.deepEqual(await found(box), ["a/env"]);
+});
+
+test("starting inside an ignored folder is refused", async () => {
+  const box = sandbox({ ".reclaimspacerc": "legacy", "legacy/app/package.json": "{}" });
+  await assert.rejects(scan([path.join(box.dir, "legacy/app")]), /ignore pattern "legacy"/);
 });
 
 test("an un-ignored node_modules is still offered", { skip: noGit }, async () => {
@@ -125,8 +203,9 @@ test("does not follow symlinks", { skip: process.platform === "win32" }, async (
 });
 
 test("overlapping folders are searched once", async () => {
-  const box = sandbox({ "a/package.json": "{}", "a/node_modules/i": "" });
-  const { targets } = await scan([box.dir, path.join(box.dir, "a")]);
+  const box = sandbox({ "a/package.json": "{}", "a/dist/sub/package.json": "{}" });
+  box.write({ "a/dist/sub/node_modules/i": "" });
+  const { targets } = await scan([box.dir, path.join(box.dir, "a"), path.join(box.dir, "a/dist")]);
   assert.equal(targets.length, 1);
 });
 

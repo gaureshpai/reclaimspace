@@ -3,8 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setImmediate as breathe } from "node:timers/promises";
-import { matches, RC_FILE, readPatterns } from "./ignore.js";
+import { trustedEnv } from "./env.js";
+import { matches, RC_FILE, readPatterns, resolvePattern } from "./ignore.js";
 import { RULES, SKIP } from "./rules.js";
+
+/** Where home folders live. Tools keep state such as ~/.cache in them, so nothing directly there is offered. */
+const HOMES = /^(\/home|\/Users|[a-z]:\\Users)$/i;
 
 /**
  * Finds folders that can be deleted and rebuilt. Symlinks are never followed.
@@ -21,18 +25,15 @@ import { RULES, SKIP } from "./rules.js";
  *   targets: {path: string, size: number, modified: Date, reason: string}[],
  *   kept: string[],
  *   unreadable: string[],
- * }>} `kept` holds folders with a known name that git would miss.
+ * }>} `kept` holds known folders that may contain the user's own files.
  */
 export async function scan(dirs, { ignore = [], include = [], onProgress = () => {} } = {}) {
-  const home = realHome();
   const found = new Map();
   const kept = new Set();
   const unreadable = new Set();
   const searched = new Set();
-  const queue = dirs.map(checkRoot).map((dir) => {
-    const above = lookAbove(dir);
-    return { dir, inGit: above.inGit, patterns: [...ignore, ...above.patterns] };
-  });
+  const queue = dirs.map((dir) => startAt(dir, ignore));
+  const home = resolvePattern(os.homedir());
 
   while (queue.length > 0) {
     const projects = [];
@@ -73,11 +74,11 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
           found.set(folder, "--include");
           continue;
         }
-      } else if (dir !== home) {
+      } else if (dir !== home && !HOMES.test(path.dirname(dir))) {
         const rule = RULES.find((candidate) => candidate.names.includes(name));
         const reason = rule && proof(rule, folder, names);
         if (reason) {
-          candidates.push({ name, folder, reason, next, ambiguous: rule.ambiguous });
+          candidates.push({ name, folder, reason, next, unmistakable: rule.unmistakable });
           continue;
         }
       }
@@ -95,14 +96,14 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
       const batch = projects.splice(-8);
       await Promise.all(
         batch.map(async ({ dir, inGit, candidates }) => {
-          const missed = inGit ? await gitWouldMiss(dir, candidates) : new Set();
-          for (const { name, folder, reason, next } of candidates) {
-            if (!missed.has(name)) {
-              found.set(folder, reason);
-              continue;
+          const needed = inGit ? await neededByGit(dir, candidates) : [];
+          for (const candidate of candidates) {
+            if (needed.includes(candidate)) {
+              kept.add(candidate.folder);
+              searchLater(candidate.next);
+            } else {
+              found.set(candidate.folder, candidate.reason);
             }
-            kept.add(folder);
-            searchLater(next);
           }
         }),
       );
@@ -111,9 +112,17 @@ export async function scan(dirs, { ignore = [], include = [], onProgress = () =>
 
   const targets = [];
   for (const [folder, reason] of found) {
-    const stats = fs.lstatSync(folder, { throwIfNoEntry: false });
-    if (!stats) continue; // gone by now
-    targets.push({ path: folder, size: freeableSize(folder), modified: stats.mtime, reason });
+    if (parentsOf(folder).some((parent) => found.has(parent))) continue;
+    const { size, holdsRepository } = measure(folder);
+    if (holdsRepository) {
+      kept.add(folder); // its commits may exist nowhere else
+      continue;
+    }
+    try {
+      targets.push({ path: folder, size, modified: fs.lstatSync(folder).mtime, reason });
+    } catch (error) {
+      if (error.code !== "ENOENT") unreadable.add(folder); // otherwise it is gone by now
+    }
     onProgress(searched.size);
     await breathe();
   }
@@ -128,31 +137,54 @@ export async function remove(target) {
   await fs.promises.rm(target.path, { recursive: true, maxRetries: 3, retryDelay: 500 });
 }
 
-/** Bytes that deleting a folder gives back. Hard-linked files (pnpm, bun) free nothing by themselves. */
-export function freeableSize(folder) {
-  let size = 0;
+/**
+ * Counts the bytes that deleting a folder gives back, and looks for a git repository in it.
+ * Hard-linked files (pnpm, bun) free nothing by themselves, so they do not count.
+ */
+export function measure(folder) {
+  const total = { size: 0, holdsRepository: false };
   try {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
+      if (entry.name === ".git") total.holdsRepository = true;
       if (entry.isDirectory()) {
-        size += freeableSize(full);
+        const inner = measure(full);
+        total.size += inner.size;
+        total.holdsRepository ||= inner.holdsRepository;
       } else {
-        const stats = fs.lstatSync(full);
-        if (stats.nlink === 1) size += stats.size;
+        const stats = fs.lstatSync(full, { throwIfNoEntry: false });
+        if (stats?.nlink === 1) total.size += stats.size;
       }
     }
   } catch {
     // Unreadable, or deleted meanwhile: count what was seen.
   }
-  return size;
+  return total;
 }
 
-function realHome() {
-  try {
-    return fs.realpathSync.native(os.homedir());
-  } catch {
-    return os.homedir();
+function parentsOf(folder) {
+  const parent = path.dirname(folder);
+  return parent === folder ? [] : [parent, ...parentsOf(parent)];
+}
+
+/** Config files, ignored folders and a git folder above the start count too. */
+function startAt(folder, ignore) {
+  const dir = checkRoot(folder);
+  const parents = parentsOf(dir);
+  const patterns = [
+    ...ignore,
+    ...parents.flatMap((parent) => readPatterns(path.join(parent, RC_FILE))),
+  ];
+  for (const pattern of patterns) {
+    if ([dir, ...parents].some((parent) => matches(parent, [pattern]))) {
+      throw new Error(`Cannot search ${folder}: the ignore pattern "${pattern}" covers it`);
+    }
   }
+  return {
+    dir,
+    patterns,
+    inGit: parents.some((parent) => fs.existsSync(path.join(parent, ".git"))),
+  };
 }
 
 function checkRoot(dir) {
@@ -176,49 +208,49 @@ function checkRoot(dir) {
   return root;
 }
 
-/** Config files and a git folder above a root count too, so `cd web` first is as safe as not. */
-function lookAbove(root) {
-  const patterns = [];
-  let inGit = false;
-  for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
-    patterns.push(...readPatterns(path.join(dir, RC_FILE)));
-    inGit ||= fs.existsSync(path.join(dir, ".git"));
-    if (dir === path.dirname(dir)) return { patterns, inGit };
-  }
-}
-
 /** Names the file that shows a folder can be rebuilt, if there is one. */
-function proof({ beside, inside }, folder, siblings) {
+function proof({ beside, inside, only }, folder, siblings) {
   if (beside) return beside.find((file) => siblings.has(file));
-  if (inside) return inside.find((file) => fs.existsSync(path.join(folder, file)));
-  return "tool cache";
+  if (!inside) return "tool cache";
+  const names = fs.readdirSync(folder);
+  return names.includes(inside) && names.every((name) => only.test(name)) ? inside : undefined;
 }
 
-/** The candidates that hold files git tracks or, for ambiguous names, files git does not ignore. */
-function gitWouldMiss(dir, candidates) {
-  const list = ["ls-files", "-t", "--cached", "--others", "--exclude-standard", "--directory"];
-  const names = candidates.map(({ name }) => name);
+/**
+ * The candidates that hold files git tracks or, unless the name is unmistakable, does not ignore.
+ * When git cannot answer, that is all of them.
+ */
+function neededByGit(dir, candidates) {
+  // A scanned repository is not trusted: its config must not start programs, by any route.
+  const settings = ["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
+  const env = trustedEnv({ GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" });
+  const list = ["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"];
+  const names = candidates.map(({ name }) => `:(icase)${name}`);
   const args = [
-    "-c",
-    "core.fsmonitor=false",
     "-C",
     dir,
+    ...settings,
     ...list,
+    "--directory",
     "--no-empty-directory",
     "--",
     ...names,
   ];
   // Started from the home folder: Windows would otherwise prefer a git.exe that sits in the project.
-  const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
   const options = { cwd: os.homedir(), env, maxBuffer: Number.POSITIVE_INFINITY };
   return new Promise((resolve) => {
     execFile("git", args, options, (error, stdout) => {
-      const missed = candidates.filter(({ name, ambiguous }) => {
-        if (error) return ambiguous; // git could not say, so only sure names are offered
-        const lines = stdout.split("\n").filter((line) => line.slice(2).startsWith(`${name}/`));
-        return lines.some((line) => ambiguous || !line.startsWith("?"));
-      });
-      resolve(new Set(missed.map(({ name }) => name)));
+      if (error) return resolve(candidates);
+      const files = stdout.toLowerCase().split("\0"); // such as "h dist/a.js" or "? dist/"
+      resolve(
+        candidates.filter(({ name, unmistakable }) =>
+          files.some(
+            (file) =>
+              `${file.slice(2)}/`.startsWith(`${name.toLowerCase()}/`) &&
+              !(unmistakable && file.startsWith("?")),
+          ),
+        ),
+      );
     });
   });
 }

@@ -43,18 +43,31 @@ export function matches(fullPath, patterns) {
   });
 }
 
+/** Turns `./x`, `../x` and paths through symlinks into the real path, which is what gets compared. */
+export function resolvePattern(pattern, base = "") {
+  const full = /^\.\.?([\\/]|$)/.test(pattern) ? path.resolve(base, pattern) : pattern;
+  try {
+    return path.isAbsolute(full) ? fs.realpathSync.native(full) : full;
+  } catch {
+    return full;
+  }
+}
+
 /** Patterns from a config file, one per line. A missing file means no patterns. */
 export function readPatterns(file) {
+  let raw;
   try {
-    const lines = fs
-      .readFileSync(file, "utf8")
-      .split(/\r?\n/)
-      .map((line) => line.trim());
-    return lines.filter((line) => line && !line.startsWith("#"));
+    raw = fs.readFileSync(file);
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
+  const text = raw.toString(raw[0] === 0xff ? "utf16le" : "utf8"); // Windows PowerShell writes UTF-16
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .map((line) => resolvePattern(line, path.dirname(file)));
 }
 
 export function globalConfigFile(platform = process.platform, env = process.env) {

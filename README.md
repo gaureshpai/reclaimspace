@@ -39,7 +39,7 @@ npx reclaimspace --deep-clean           # clear npm, pnpm, yarn and pip download
 | `--yes` | `-y` | Delete everything found, without asking. |
 | `--ignore <patterns>` | `-i` | Leave these alone. |
 | `--save` | `-s` | Remember the `--ignore` patterns for every later run. |
-| `--include <patterns>` | `-c` | Offer only these names, whatever they contain. Skips the safety checks below, apart from `.git`. |
+| `--include <patterns>` | `-c` | Offer only these names, whatever they contain. Skips the checks below, except the one for git repositories inside the folder. |
 | `--deep-clean` | `-dc` | Clear package manager caches. On its own it does only that; with `--yes`, `--dry` or a folder it runs after the clean-up. |
 | `--help`, `--version` | `-h`, `-v` | |
 
@@ -53,21 +53,27 @@ A name is not enough. A folder is offered only when a file shows that it can be 
 | --- | --- |
 | `node_modules` | `package.json` is next to it |
 | `.angular` `.astro` `.cache` `.docusaurus` `.eleventy-cache` `.expo` `.gatsby-cache` `.next` `.nuxt` `.nx` `.nyc_output` `.output` `.parcel-cache` `.react-router` `.remix` `.rollup.cache` `.shopify` `.solid` `.svelte-kit` `.swc` `.tanstack` `.turbo` `.vite` `.vite-ssg-temp` `.wwebjs_cache` `storybook-static` | `package.json` is next to it |
-| `dist` `build` `out` `coverage` | `package.json`, `pyproject.toml`, `setup.py` or `build.gradle(.kts)` is next to it, and git ignores it |
-| `target` | `Cargo.toml` or `pom.xml` is next to it, and git ignores it |
-| `vendor` | `composer.json` or `go.mod` is next to it, and git ignores it |
-| `venv` `.venv` `env` | it contains `pyvenv.cfg` |
+| `dist` `build` `out` `coverage` | `package.json`, `pyproject.toml`, `setup.py` or `build.gradle(.kts)` is next to it |
+| `target` | `Cargo.toml` or `pom.xml` is next to it |
+| `vendor` | `composer.json` or `go.mod` is next to it |
+| `venv` `.venv` `env` | it holds `pyvenv.cfg` and nothing of your own |
 | `__pycache__` `.pytest_cache` `.mypy_cache` `.ruff_cache` `.tox` `htmlcov` | always |
 
-It also:
+In a git repository, git has the last word:
 
-- never offers a folder that holds files git tracks, and tells you which ones it left alone;
-- never searches hidden folders, installed apps or `node_modules`, so global tools and editor extensions stay whole;
+- A folder with a file that git tracks is never offered.
+- A folder with a file that git doesn't ignore isn't either. Only `node_modules` and the Python caches in the last row are exempt, because people do forget to ignore those.
+- When git can't answer, for example because it isn't installed, nothing in that repository is offered.
+
+The tool names the folders it left alone for these reasons. It also:
+
+- never offers a folder that holds a git repository of its own;
+- never searches hidden folders, installed apps or `node_modules`, unless you start in a hidden folder or an app yourself;
 - never offers anything directly inside your home folder;
 - never follows symlinks, and refuses to search a whole disk;
 - never deletes without `--yes` when there is no terminal to ask in.
 
-Outside a git repository there is nothing to ask git, so for `dist`, `build` and the like the file next to it decides. Look at `--dry` first if you keep hand-written files in folders with those names.
+Outside a git repository, the file next to a `dist` or `build` folder decides. Look at `--dry` first if you keep hand-written files in folders with those names.
 
 Sizes are what you get back. Files that pnpm or bun hard-link from their store free nothing until the store is cleaned, so they are not counted; add `--deep-clean` to clean the store as well.
 
@@ -83,6 +89,8 @@ web/dist
 # * matches within a name, ** matches any number of folders
 packages/*/build
 ```
+
+A pattern protects a whole folder. It can't protect one file inside a folder that is deleted.
 
 `--ignore "legacy" --save` writes to a global file instead: `~/.config/reclaimspace/.reclaimspacerc` on Linux, `~/Library/Application Support/reclaimspace/.reclaimspacerc` on macOS, `%APPDATA%\reclaimspace\.reclaimspacerc` on Windows.
 

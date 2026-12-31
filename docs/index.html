@@ -197,7 +197,7 @@
         ><button class="copy-btn">Copy</button><code>npx reclaimspace --yes</code></pre>
 
         <h3>Offer only the names you give</h3>
-        <p>This skips the safety checks below, apart from <code>.git</code>.</p>
+        <p>This skips the checks below, except the one for git repositories inside the folder.</p>
         <pre
           class="position-relative"
         ><button class="copy-btn">Copy</button><code>npx reclaimspace --include "tmp-*"</code></pre>
@@ -225,19 +225,17 @@
           </li>
           <li>
             <code>dist</code>, <code>build</code>, <code>out</code>, <code>coverage</code>: next to
-            a project file, and ignored by git.
+            a project file such as <code>package.json</code>.
           </li>
           <li>
-            <code>target</code>: next to <code>Cargo.toml</code> or <code>pom.xml</code>, and
-            ignored by git.
+            <code>target</code>: next to <code>Cargo.toml</code> or <code>pom.xml</code>.
           </li>
           <li>
-            <code>vendor</code>: next to <code>composer.json</code> or <code>go.mod</code>, and
-            ignored by git.
+            <code>vendor</code>: next to <code>composer.json</code> or <code>go.mod</code>.
           </li>
           <li>
-            <code>venv</code>, <code>.venv</code>, <code>env</code>: when they contain
-            <code>pyvenv.cfg</code>.
+            <code>venv</code>, <code>.venv</code>, <code>env</code>: when they hold
+            <code>pyvenv.cfg</code> and nothing of your own.
           </li>
           <li>
             <code>__pycache__</code>, <code>.pytest_cache</code>, <code>.mypy_cache</code>,
@@ -251,7 +249,11 @@
           >. It also:
         </p>
         <ul>
-          <li>never offers a folder that holds files git tracks, and tells you which ones;</li>
+          <li>
+            never offers a folder with files that git tracks or doesn't ignore, and tells you which
+            ones (<code>node_modules</code> and Python caches may be un-ignored);
+          </li>
+          <li>never offers a folder that holds a git repository of its own;</li>
           <li>never searches hidden folders, installed apps or <code>node_modules</code>;</li>
           <li>never offers anything directly inside your home folder;</li>
           <li>never follows symlinks, and refuses to search a whole disk;</li>

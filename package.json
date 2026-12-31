@@ -19,7 +19,7 @@
     "test:docker": "sh test/docker.sh",
     "lint": "biome check .",
     "check": "biome check --write .",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "lint-staged": {
     "*.js": [

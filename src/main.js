@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { cleanCaches } from "./caches.js";
-import { globalConfigFile, RC_FILE, readPatterns, savePatterns } from "./ignore.js";
+import { globalConfigFile, RC_FILE, readPatterns, resolvePattern, savePatterns } from "./ignore.js";
 import { remove, scan } from "./scan.js";
 import * as ui from "./terminal.js";
 
@@ -25,7 +25,7 @@ Options:
   -v, --version             Show the version
 
 A folder is offered only when a file next to it, such as package.json, shows that it
-can be rebuilt. Folders that hold files git tracks are left alone.`;
+can be rebuilt. Folders that hold files git tracks or does not ignore are left alone.`;
 
 const OPTIONS = {
   dry: { type: "boolean", short: "d" },
@@ -71,8 +71,9 @@ async function main(cwd, argv, onFreed) {
   if (options.help) return console.log(HELP);
   if (options.version) return console.log(version());
 
-  const ignore = patternList("ignore", options.ignore);
+  const ignore = patternList("ignore", options.ignore).map((p) => resolvePattern(p, cwd));
   const include = patternList("include", options.include);
+  if (positionals.includes("")) throw new Error("A folder name is empty");
   if (options.save) {
     if (!ignore.length) throw new Error("--save needs --ignore, as in: --ignore legacy --save");
     console.log(`Saved to ${savePatterns(ignore)}`);
@@ -90,12 +91,14 @@ async function main(cwd, argv, onFreed) {
       onProgress: (searched) => ui.status(`Searching... ${ui.count(searched)}`),
     });
     ui.status();
-    await cleanFolders(result, options, fs.realpathSync.native(cwd), onFreed);
+    const quit = await cleanFolders(result, options, fs.realpathSync.native(cwd), onFreed);
+    if (quit) return;
   }
   // Last, because pnpm can drop a package only after the projects that used it are clean.
   if (options["deep-clean"]) await cleanCachesAndReport(options.dry, onFreed);
 }
 
+/** Resolves to true when the user chose nothing, which also stops the cache clean-up. */
 async function cleanFolders({ targets, kept, unreadable }, options, cwd, onFreed) {
   const show = (folder) => {
     const relative = path.relative(cwd, folder);
@@ -105,7 +108,7 @@ async function cleanFolders({ targets, kept, unreadable }, options, cwd, onFreed
     folders.slice(0, 5).map(show).join(", ") +
     (folders.length > 5 ? ` and ${folders.length - 5} more` : "");
   if (kept.length > 0) {
-    console.log(ui.dim(`Left alone, because git would miss them: ${list(kept)}`));
+    console.log(ui.dim(`Left alone, because they may hold your own files: ${list(kept)}`));
   }
   if (unreadable.length > 0) console.error(`Could not read: ${list(unreadable)}`);
   if (targets.length === 0) return console.log("Nothing to clean up.");
@@ -123,7 +126,10 @@ async function cleanFolders({ targets, kept, unreadable }, options, cwd, onFreed
 
   if (asks && ui.interactive) {
     const chosen = await ui.choose(rows, header);
-    if (!chosen?.length) return console.log("Nothing deleted.");
+    if (!chosen?.length) {
+      console.log("Nothing deleted.");
+      return true;
+    }
     return deleteRows(chosen, onFreed);
   }
   if (!asks && !options.dry) return deleteRows(rows, onFreed);

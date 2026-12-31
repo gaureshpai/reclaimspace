@@ -1,7 +1,8 @@
 import { exec } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { freeableSize } from "./scan.js";
+import { trustedEnv } from "./env.js";
+import { measure } from "./scan.js";
 
 const TOOLS = [
   {
@@ -23,10 +24,10 @@ export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
     if (!path.isAbsolute(found)) continue; // not installed
 
     const cache = path.join(found, folder);
-    const before = freeableSize(cache);
+    const before = measure(cache).size;
     try {
       if (!dry) await runAtHome(clean);
-      const size = dry ? before : Math.max(0, before - freeableSize(cache));
+      const size = dry ? before : Math.max(0, before - measure(cache).size);
       freed += size;
       onResult({ name, size });
     } catch (error) {
@@ -37,12 +38,12 @@ export async function cleanCaches({ dry = false, onResult = () => {} } = {}) {
 }
 
 /**
- * Package managers read settings from the folder they start in, and some of those settings run code.
- * Starting in the home folder keeps the project being cleaned from having a say.
+ * Package managers read settings from the folder they start in. Starting in the home folder keeps
+ * the project that is being cleaned from having a say.
  */
 function runAtHome(command) {
   return new Promise((resolve, reject) => {
-    const child = exec(command, { cwd: os.homedir() }, (error, stdout) => {
+    const child = exec(command, { cwd: os.homedir(), env: trustedEnv() }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout.trim());
     });
